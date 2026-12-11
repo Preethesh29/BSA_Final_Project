@@ -11,10 +11,15 @@ from .models import (
     UserProfile,
 )
 
+
+@admin.register(StudentProfile)
+class StudentProfileAdmin(admin.ModelAdmin):
+    exclude = ("resume",)
+
+
 admin.site.register(Department)
 admin.site.register(Skill)
 admin.site.register(UserProfile)
-admin.site.register(StudentProfile)
 admin.site.register(RecruiterProfile)
 admin.site.register(JobPosting)
 admin.site.register(Application)

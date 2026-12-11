@@ -21,7 +21,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ("id", "username", "email", "first_name", "last_name", "role", "phone")
+        fields = ("id", "username", "email", "first_name", "last_name", "role", "phone", "is_active")
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -156,6 +156,7 @@ class JobPostingSerializer(serializers.ModelSerializer):
 
 class ApplicationSerializer(serializers.ModelSerializer):
     student_roll = serializers.CharField(source="student.roll_number", read_only=True)
+    student_resume = serializers.SerializerMethodField()
     job_title = serializers.CharField(source="job.title", read_only=True)
     company_name = serializers.CharField(source="job.recruiter.company_name", read_only=True)
 
@@ -165,6 +166,7 @@ class ApplicationSerializer(serializers.ModelSerializer):
             "id",
             "student",
             "student_roll",
+            "student_resume",
             "job",
             "job_title",
             "company_name",
@@ -173,6 +175,15 @@ class ApplicationSerializer(serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = ("student", "status", "applied_at", "updated_at")
+
+    def get_student_resume(self, obj):
+        request = self.context.get("request")
+        if not request or not request.user.is_authenticated:
+            return None
+        role = getattr(getattr(request.user, "profile", None), "role", None)
+        if role == "RECRUITER" and obj.student.resume:
+            return obj.student.resume.url
+        return None
 
 
 class InterviewSerializer(serializers.ModelSerializer):

@@ -1,8 +1,11 @@
 from django.urls import path
 
 from .views import (
+    AdminUserDetailView,
+    AdminUserListCreateView,
     ApplicationListCreateView,
     ApplicationStatusUpdateView,
+    DepartmentDetailView,
     DepartmentListCreateView,
     InterviewDetailView,
     InterviewListCreateView,
@@ -12,6 +15,7 @@ from .views import (
     LoginView,
     MeView,
     PlacementAnalyticsView,
+    RecruiterListView,
     RecruiterProfileView,
     RecruiterVerifyView,
     RegisterView,
@@ -26,10 +30,12 @@ urlpatterns = [
     path("auth/me/", MeView.as_view(), name="auth-me"),
     # Reference data
     path("departments/", DepartmentListCreateView.as_view(), name="department-list"),
+    path("departments/<int:pk>/", DepartmentDetailView.as_view(), name="department-detail"),
     path("skills/", SkillListCreateView.as_view(), name="skill-list"),
     # Profiles
     path("student/profile/", StudentProfileView.as_view(), name="student-profile"),
     path("recruiter/profile/", RecruiterProfileView.as_view(), name="recruiter-profile"),
+    path("recruiters/", RecruiterListView.as_view(), name="recruiter-list"),
     path("recruiters/<int:pk>/verify/", RecruiterVerifyView.as_view(), name="recruiter-verify"),
     # Jobs
     path("jobs/", JobPostingListCreateView.as_view(), name="job-list"),
@@ -40,6 +46,8 @@ urlpatterns = [
     path("applications/<int:pk>/status/", ApplicationStatusUpdateView.as_view(), name="application-status"),
     path("interviews/", InterviewListCreateView.as_view(), name="interview-list"),
     path("interviews/<int:pk>/", InterviewDetailView.as_view(), name="interview-detail"),
-    # Analytics
+    # Analytics & Admin
     path("analytics/", PlacementAnalyticsView.as_view(), name="placement-analytics"),
+    path("admin/users/", AdminUserListCreateView.as_view(), name="admin-users"),
+    path("admin/users/<int:pk>/", AdminUserDetailView.as_view(), name="admin-user-detail"),
 ]

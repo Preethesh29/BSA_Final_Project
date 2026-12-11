@@ -22,9 +22,19 @@ class IsRecruiter(HasRole):
 class IsPlacementOfficer(HasRole):
     allowed_roles = ("PLACEMENT_OFFICER", "ADMIN")
 
+    def has_permission(self, request, view):
+        if request.user and request.user.is_authenticated and request.user.is_superuser:
+            return True
+        return super().has_permission(request, view)
+
 
 class IsAdminRole(HasRole):
     allowed_roles = ("ADMIN",)
+
+    def has_permission(self, request, view):
+        if request.user and request.user.is_authenticated and request.user.is_superuser:
+            return True
+        return super().has_permission(request, view)
 
 
 class IsVerifiedRecruiter(IsRecruiter):

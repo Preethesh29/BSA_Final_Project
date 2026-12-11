@@ -1,4 +1,5 @@
-from django.contrib.auth import authenticate
+from django.contrib.auth import authenticate, get_user_model
+from django.db.models import Avg, Count, Max, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.authtoken.models import Token
@@ -14,8 +15,10 @@ from .models import (
     RecruiterProfile,
     Skill,
     StudentProfile,
+    UserProfile,
 )
 from .permissions import (
+    IsAdminRole,
     IsPlacementOfficer,
     IsRecruiter,
     IsStudent,
@@ -53,9 +56,15 @@ class LoginView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        username = request.data.get("username")
+        identifier = request.data.get("username") or request.data.get("email") or ""
         password = request.data.get("password")
-        user = authenticate(username=username, password=password)
+        user = authenticate(username=identifier, password=password)
+        if not user and "@" in identifier:
+            from django.contrib.auth import get_user_model
+            User = get_user_model()
+            matched = User.objects.filter(email__iexact=identifier).first()
+            if matched:
+                user = authenticate(username=matched.username, password=password)
         if not user:
             return Response(
                 {"detail": "Invalid credentials."},
@@ -80,6 +89,12 @@ class DepartmentListCreateView(generics.ListCreateAPIView):
         if self.request.method == "GET":
             return [IsAuthenticated()]
         return [IsPlacementOfficer()]
+
+
+class DepartmentDetailView(generics.RetrieveDestroyAPIView):
+    queryset = Department.objects.all()
+    serializer_class = DepartmentSerializer
+    permission_classes = [IsPlacementOfficer]
 
 
 class SkillListCreateView(generics.ListCreateAPIView):
@@ -138,6 +153,12 @@ class RecruiterProfileView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
+
+
+class RecruiterListView(generics.ListAPIView):
+    queryset = RecruiterProfile.objects.all().order_by("company_name")
+    serializer_class = RecruiterProfileSerializer
+    permission_classes = [IsPlacementOfficer]
 
 
 class RecruiterVerifyView(APIView):
@@ -255,7 +276,7 @@ class InterviewListCreateView(generics.ListCreateAPIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [IsAuthenticated()]
-        return [IsVerifiedRecruiter | IsPlacementOfficer]
+        return [(IsVerifiedRecruiter | IsPlacementOfficer)()]
 
     def get_queryset(self):
         user = self.request.user
@@ -274,24 +295,114 @@ class InterviewDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_permissions(self):
         if self.request.method == "GET":
             return [IsAuthenticated()]
-        return [IsVerifiedRecruiter | IsPlacementOfficer]
+        return [(IsVerifiedRecruiter | IsPlacementOfficer)()]
 
 
 class PlacementAnalyticsView(APIView):
     permission_classes = [IsPlacementOfficer]
 
     def get(self, request):
+        selected_apps = Application.objects.filter(status=Application.Status.SELECTED)
+        pkg_agg = JobPosting.objects.filter(status=JobPosting.Status.APPROVED).aggregate(
+            avg_pkg=Avg("package_lpa"),
+            max_pkg=Max("package_lpa"),
+        )
+
+        dept_stats = []
+        for dept in Department.objects.all().order_by("code"):
+            total_stu = dept.students.count()
+            placed_stu = (
+                selected_apps.filter(student__department=dept)
+                .values("student")
+                .distinct()
+                .count()
+            )
+            rate = round((placed_stu / total_stu) * 100, 1) if total_stu else 0
+            dept_stats.append(
+                {
+                    "code": dept.code,
+                    "name": dept.name,
+                    "total_students": total_stu,
+                    "placed_students": placed_stu,
+                    "rate": rate,
+                }
+            )
+
+        recruiter_stats = []
+        for rec in RecruiterProfile.objects.filter(is_verified=True).order_by("company_name"):
+            rec_apps = Application.objects.filter(job__recruiter=rec)
+            total_rec_apps = rec_apps.count()
+            offers = rec_apps.filter(status=Application.Status.SELECTED).count()
+            avg_ctc = rec.job_postings.aggregate(avg=Avg("package_lpa"))["avg"]
+            conv = round((offers / total_rec_apps) * 100, 1) if total_rec_apps else 0
+            recruiter_stats.append(
+                {
+                    "company_name": rec.company_name,
+                    "offers": offers,
+                    "avg_ctc": float(round(avg_ctc, 2)) if avg_ctc else 0,
+                    "conversion": conv,
+                }
+            )
+
         return Response(
             {
-                "total_students": StudentProfile.objects.count(),
+                "total_students": UserProfile.objects.filter(
+                    role=UserProfile.Role.STUDENT
+                ).count(),
                 "total_recruiters": RecruiterProfile.objects.count(),
                 "verified_recruiters": RecruiterProfile.objects.filter(is_verified=True).count(),
                 "total_jobs": JobPosting.objects.count(),
                 "approved_jobs": JobPosting.objects.filter(status=JobPosting.Status.APPROVED).count(),
                 "total_applications": Application.objects.count(),
-                "selected_applications": Application.objects.filter(
-                    status=Application.Status.SELECTED
+                "shortlisted_applications": Application.objects.filter(
+                    status=Application.Status.SHORTLISTED
                 ).count(),
+                "selected_applications": selected_apps.count(),
                 "scheduled_interviews": Interview.objects.count(),
+                "avg_package_lpa": float(round(pkg_agg["avg_pkg"], 2)) if pkg_agg["avg_pkg"] else 0,
+                "max_package_lpa": float(round(pkg_agg["max_pkg"], 2)) if pkg_agg["max_pkg"] else 0,
+                "department_stats": dept_stats,
+                "recruiter_stats": recruiter_stats,
             }
         )
+
+
+class AdminUserListCreateView(APIView):
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        User = get_user_model()
+        users = User.objects.select_related("profile").order_by("-date_joined")
+        return Response(UserSerializer(users, many=True).data)
+
+    def post(self, request):
+        User = get_user_model()
+        username = request.data.get("username") or request.data.get("email")
+        email = request.data.get("email", "")
+        password = request.data.get("password", "CampusPass2026!")
+        role = request.data.get("role", UserProfile.Role.STUDENT)
+        if not username:
+            return Response({"detail": "Username or email is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if User.objects.filter(username=username).exists():
+            return Response({"detail": "User already exists."}, status=status.HTTP_400_BAD_REQUEST)
+        user = User.objects.create_user(username=username, email=email, password=password)
+        UserProfile.objects.create(user=user, role=role)
+        if role == UserProfile.Role.RECRUITER:
+            RecruiterProfile.objects.create(
+                user=user,
+                company_name=request.data.get("company_name") or username,
+                is_verified=True,
+            )
+        return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
+
+
+class AdminUserDetailView(APIView):
+    permission_classes = [IsAdminRole]
+
+    def patch(self, request, pk):
+        User = get_user_model()
+        user = get_object_or_404(User, pk=pk)
+        if "is_active" in request.data:
+            user.is_active = bool(request.data["is_active"])
+            user.save(update_fields=["is_active"])
+        return Response(UserSerializer(user).data)
